@@ -1,0 +1,23 @@
+# VAR – Tunable parameters
+# Loaded by: python var/simulate.py --config config.yaml
+
+# Stream generation
+n: 600                # number of events per stream
+dim: 16               # dimensionality of event vectors
+seed: 7               # RNG seed for reproducibility
+
+# Spectral monitor
+window: 64            # sliding-window length
+k: 6                  # number of top eigenvalues to track
+recalc_period: 100    # full eigendecomp every N steps (50–500)
+
+# Heat-kernel diffusion times
+t_short: 0.1          # short-scale (local spectral shifts)
+t_long: 10.0          # long-scale (slow structural drift)
+
+# PLL drift monitor
+tau_stable: 2.0       # σ multiplier: locked → capture boundary
+tau_capture: 4.0      # σ multiplier: capture → unlocked boundary
+
+# Z-score normalisation
+z_window: 48          # rolling window for z-score of drift features
