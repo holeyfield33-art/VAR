@@ -174,7 +174,7 @@ class HybridAnomalyScorer:
         sd = np.std(buf)
         if sd < 1e-12:
             return 0.0
-        return (val - mu) / sd
+        return float((val - mu) / sd)
 
     # -------------------------------------------------------------------- #
     #  Plotting                                                             #
@@ -235,6 +235,11 @@ class HybridAnomalyScorer:
 
         plt.tight_layout()
         if save_path:
-            fig.savefig(save_path, dpi=150)
+            try:
+                fig.savefig(save_path, dpi=150)
+            except OSError as exc:
+                import logging
+                logging.getLogger(__name__).error(
+                    "Failed to save figure: %s", exc)
         plt.close(fig)
         return fig

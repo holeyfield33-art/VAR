@@ -24,16 +24,17 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import logging
 import os
+import pathlib
 import sys
 from typing import Any, Dict
 
 import numpy as np
 
-# allow running from repo root
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
 from var.hybrid_scorer import HybridAnomalyScorer
+
+log = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ #
 #  Default parameters (overridden by config.yaml when supplied)       #
@@ -52,16 +53,93 @@ DEFAULTS: Dict[str, Any] = dict(
     recalc_period=100,
 )
 
+# Bounds for integer config parameters: (min, max)
+_INT_BOUNDS: Dict[str, tuple] = {
+    "n": (1, 100_000),
+    "dim": (1, 1_000),
+    "seed": (0, 2**31 - 1),
+    "window": (2, 10_000),
+    "k": (1, 512),
+    "z_window": (2, 10_000),
+    "recalc_period": (1, 100_000),
+}
+
+# Bounds for float config parameters: (min, max)
+_FLOAT_BOUNDS: Dict[str, tuple] = {
+    "t_short": (1e-6, 1e6),
+    "t_long": (1e-6, 1e6),
+    "tau_stable": (0.01, 100.0),
+    "tau_capture": (0.01, 100.0),
+}
+
+
+def _validate_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Validate config parameter types and bounds.  Raises ValueError."""
+    for key, (lo, hi) in _INT_BOUNDS.items():
+        val = cfg.get(key)
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            raise ValueError(f"Config '{key}' must be numeric, got {type(val).__name__}")
+        val = int(val)
+        if val < lo or val > hi:
+            raise ValueError(f"Config '{key}' = {val} out of bounds [{lo}, {hi}]")
+        cfg[key] = val
+
+    for key, (lo, hi) in _FLOAT_BOUNDS.items():
+        val = cfg.get(key)
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            raise ValueError(f"Config '{key}' must be numeric, got {type(val).__name__}")
+        val = float(val)
+        if val < lo or val > hi:
+            raise ValueError(f"Config '{key}' = {val} out of bounds [{lo}, {hi}]")
+        cfg[key] = val
+
+    return cfg
+
+
+def _validate_config_path(path_str: str) -> pathlib.Path:
+    """Validate --config path: must exist, be a regular file, have .yaml/.yml extension."""
+    p = pathlib.Path(path_str).resolve()
+    if not p.exists():
+        raise SystemExit("Error: config file not found")
+    if not p.is_file():
+        raise SystemExit("Error: config path is not a regular file")
+    if p.suffix.lower() not in (".yaml", ".yml"):
+        raise SystemExit("Error: config file must have .yaml or .yml extension")
+    return p
+
+
+def _validate_output_dir(dir_str: str) -> pathlib.Path:
+    """Validate --output_dir: reject path traversal via '..' components."""
+    p = pathlib.Path(dir_str).resolve()
+    # Reject if the raw input contains '..' components (traversal attempt)
+    if ".." in pathlib.Path(dir_str).parts:
+        raise SystemExit("Error: output directory must not contain '..' components")
+    return p
+
 
 def load_config(path: str) -> Dict[str, Any]:
-    """Load YAML config, falling back to defaults for missing keys."""
+    """Load YAML config, falling back to defaults for missing keys.
+
+    Raises SystemExit with a sanitized message on any I/O or parse error.
+    """
     import yaml  # deferred so yaml is optional if not using --config
 
-    with open(path) as fh:
-        raw = yaml.safe_load(fh) or {}
+    resolved = _validate_config_path(path)
+
+    try:
+        with open(resolved) as fh:
+            raw = yaml.safe_load(fh) or {}
+    except yaml.YAMLError:
+        raise SystemExit("Error: invalid YAML syntax in config file")
+    except OSError:
+        raise SystemExit("Error: could not read config file")
+
+    if not isinstance(raw, dict):
+        raise SystemExit("Error: config file must contain a YAML mapping")
+
     cfg = dict(DEFAULTS)
     cfg.update({k: v for k, v in raw.items() if k in DEFAULTS})
-    return cfg
+    return _validate_config(cfg)
 
 
 # ------------------------------------------------------------------ #
@@ -118,16 +196,17 @@ def run_scenario(name: str, stream: np.ndarray, outdir: str,
     # verify Merkle chain
     chain_ok = scorer.spectral.verify_chain()
     tag = "PASS" if chain_ok else "FAIL"
-    print(f"[{name}] Merkle chain verification: {tag}  "
-          f"(records={len(scorer.spectral.chain)})")
+    log.info("[%s] Merkle chain verification: %s  (records=%d)",
+             name, tag, len(scorer.spectral.chain))
 
     n_locks = sum(1 for _, k in scorer.transitions if k == "lock")
     n_ruptures = sum(1 for _, k in scorer.transitions if k == "rupture")
-    print(f"[{name}] Transitions – locks: {n_locks},  ruptures: {n_ruptures}")
+    log.info("[%s] Transitions – locks: %d,  ruptures: %d",
+             name, n_locks, n_ruptures)
 
     fig_path = os.path.join(outdir, f"{name}.png")
     scorer.plot_transitions(title=name, save_path=fig_path)
-    print(f"[{name}] Figure saved to {fig_path}")
+    log.info("[%s] Figure saved to %s", name, fig_path)
 
 
 # ------------------------------------------------------------------ #
@@ -135,6 +214,11 @@ def run_scenario(name: str, stream: np.ndarray, outdir: str,
 # ------------------------------------------------------------------ #
 
 def main(argv: list[str] | None = None) -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(levelname)s: %(message)s",
+    )
+
     parser = argparse.ArgumentParser(
         description="VAR simulation driver – spectral drift + PLL monitor")
     parser.add_argument(
@@ -156,44 +240,45 @@ def main(argv: list[str] | None = None) -> None:
         cfg = load_config(args.config)
     else:
         cfg = dict(DEFAULTS)
+        cfg = _validate_config(cfg)
 
     # output dir
     if args.output_dir:
-        outdir = args.output_dir
+        outdir = str(_validate_output_dir(args.output_dir))
     else:
         outdir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "..", "output")
-    os.makedirs(outdir, exist_ok=True)
+    os.makedirs(outdir, mode=0o755, exist_ok=True)
 
     N, D, seed = int(cfg["n"]), int(cfg["dim"]), int(cfg["seed"])
     run_clean = args.clean or (not args.clean and not args.tamper)
     run_tamper = args.tamper or (not args.clean and not args.tamper)
 
-    print("=== Generating streams ===")
+    log.info("=== Generating streams ===")
 
     if run_clean:
         clean = generate_clean_stream(N, D, seed=seed)
-        print("\n=== Clean (append-only) stream ===")
+        log.info("=== Clean (append-only) stream ===")
         run_scenario("clean_append_only", clean, outdir, cfg)
 
     if run_tamper:
         tampered = generate_tampered_stream(N, D, seed=seed)
-        print("\n=== Tampered stream ===")
+        log.info("=== Tampered stream ===")
         run_scenario("tampered_stream", tampered, outdir, cfg)
 
     # demonstrate Merkle tamper detection
-    print("\n=== Merkle tamper-detection demo ===")
+    log.info("=== Merkle tamper-detection demo ===")
     clean_demo = generate_clean_stream(200, D, seed=seed)
     scorer = HybridAnomalyScorer(dim=D, window=int(cfg["window"]), k=int(cfg["k"]))
     for x in clean_demo:
         scorer.score(x)
-    print(f"  Chain valid before tamper: {scorer.spectral.verify_chain()}")
+    log.info("  Chain valid before tamper: %s", scorer.spectral.verify_chain())
     # corrupt a middle record's eigenvalues
     mid = len(scorer.spectral.chain) // 2
     scorer.spectral.chain[mid].eigenvalues[0] += 999.0
-    print(f"  Chain valid after tamper:  {scorer.spectral.verify_chain()}")
+    log.info("  Chain valid after tamper:  %s", scorer.spectral.verify_chain())
 
-    print("\nDone.")
+    log.info("Done.")
 
 
 if __name__ == "__main__":
