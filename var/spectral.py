@@ -77,8 +77,10 @@ any single tampered record invalidates all successors.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import struct
+from collections import deque
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -146,7 +148,7 @@ class SpectralRecord:
     def verify(self) -> bool:
         expected = _hash_record(
             self.seq, self.eigenvalues, self.w2_drift, self.prev_hash)
-        return self.hash == expected
+        return hmac.compare_digest(self.hash, expected)
 
 
 # --------------------------------------------------------------------------- #
@@ -300,7 +302,7 @@ class RollingW2SpectralMonitor:
                  recalc_period: int = 100):
         self.window = window
         self.tracker = IncrementalTopKEigen(dim, k, recalc_period)
-        self._buffer: List[NDArray] = []
+        self._buffer: deque[NDArray] = deque()
         self._prev_spectrum: Optional[NDArray] = None
         self.chain: List[SpectralRecord] = []
 
@@ -312,7 +314,7 @@ class RollingW2SpectralMonitor:
         self.tracker.add(x)
         self._buffer.append(x)
         if len(self._buffer) > self.window:
-            old = self._buffer.pop(0)
+            old = self._buffer.popleft()
             self.tracker.remove(old)
 
         spectrum = self.tracker.update_spectrum()

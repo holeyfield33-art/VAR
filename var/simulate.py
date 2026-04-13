@@ -93,6 +93,15 @@ def _validate_config(cfg: Dict[str, Any]) -> Dict[str, Any]:
             raise ValueError(f"Config '{key}' = {val} out of bounds [{lo}, {hi}]")
         cfg[key] = val
 
+    # Cross-parameter constraints
+    if cfg["k"] >= cfg["window"]:
+        raise ValueError(
+            f"Config 'k' ({cfg['k']}) must be less than 'window' ({cfg['window']})")
+    if cfg["tau_stable"] >= cfg["tau_capture"]:
+        raise ValueError(
+            f"Config 'tau_stable' ({cfg['tau_stable']}) must be less than "
+            f"'tau_capture' ({cfg['tau_capture']})")
+
     return cfg
 
 
@@ -248,6 +257,7 @@ def main(argv: list[str] | None = None) -> None:
     else:
         outdir = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                               "..", "output")
+    outdir = str(pathlib.Path(outdir).resolve())
     os.makedirs(outdir, mode=0o755, exist_ok=True)
 
     N, D, seed = int(cfg["n"]), int(cfg["dim"]), int(cfg["seed"])

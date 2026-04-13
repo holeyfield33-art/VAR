@@ -145,6 +145,36 @@ class TestConfigBounds:
         with pytest.raises(ValueError, match="tau_stable.*out of bounds"):
             _validate_config(cfg)
 
+    def test_k_ge_window_rejected(self):
+        """k must be strictly less than window."""
+        cfg = dict(DEFAULTS)
+        cfg["k"] = 64
+        cfg["window"] = 64
+        with pytest.raises(ValueError, match="k.*must be less than.*window"):
+            _validate_config(cfg)
+
+    def test_k_greater_than_window_rejected(self):
+        cfg = dict(DEFAULTS)
+        cfg["k"] = 100
+        cfg["window"] = 50
+        with pytest.raises(ValueError, match="k.*must be less than.*window"):
+            _validate_config(cfg)
+
+    def test_tau_stable_ge_tau_capture_rejected(self):
+        """tau_stable must be strictly less than tau_capture."""
+        cfg = dict(DEFAULTS)
+        cfg["tau_stable"] = 4.0
+        cfg["tau_capture"] = 4.0
+        with pytest.raises(ValueError, match="tau_stable.*must be less than.*tau_capture"):
+            _validate_config(cfg)
+
+    def test_tau_stable_greater_than_tau_capture_rejected(self):
+        cfg = dict(DEFAULTS)
+        cfg["tau_stable"] = 5.0
+        cfg["tau_capture"] = 3.0
+        with pytest.raises(ValueError, match="tau_stable.*must be less than.*tau_capture"):
+            _validate_config(cfg)
+
 
 # ====================================================================== #
 #  Config type validation                                                 #

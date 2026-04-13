@@ -60,6 +60,7 @@ re-acquisition, mirroring PLL cycle-slip recovery.
 from __future__ import annotations
 
 import enum
+from collections import deque
 from dataclasses import dataclass, field
 from typing import List, Optional
 
@@ -130,7 +131,7 @@ class PLLDriftMonitor:
         self._proj_b: NDArray = rng.standard_normal(proj_dim)
 
         self._phase_expected: float = 0.0
-        self._error_buf: List[float] = []
+        self._error_buf: deque[float] = deque(maxlen=sigma_window)
         self._step: int = 0
         self.history: List[PLLReading] = []
         self.state: PLLState = PLLState.LOCKED
@@ -160,8 +161,6 @@ class PLLDriftMonitor:
 
         # rolling σ
         self._error_buf.append(error)
-        if len(self._error_buf) > self.sigma_window:
-            self._error_buf.pop(0)
         sigma = float(np.std(self._error_buf)) if len(self._error_buf) > 1 else 1e-6
         sigma = max(sigma, 1e-9)  # avoid zero division
 
