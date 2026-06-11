@@ -7,8 +7,8 @@ dim: 16               # dimensionality of event vectors
 seed: 7               # RNG seed for reproducibility
 
 # Spectral monitor
-window: 64            # sliding-window length
-k: 6                  # number of top eigenvalues to track
+window: 256           # window>=256 needed for strong detection (d~1.0); see README Measured Results
+k: 8                  # number of top eigenvalues to track
 recalc_period: 100    # full eigendecomp every N steps (50–500)
 
 # Heat-kernel diffusion times

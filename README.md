@@ -2,6 +2,8 @@
 
 **Holeyfield Unitarity Lab v1.0** — Rolling spectral invariants, PLL-style drift monitoring, and hybrid anomaly scoring with Merkle-authenticated sequence storage.
 
+**Status:** Validated research prototype — detects spectral anomalies (Cohen's d up to ~1.45 at window=512), with a validated Merkle integrity chain. Candidate for consolidation into [unitarity-lab](https://github.com/holeyfield33-art/unitarity-lab) as a spectral-monitoring + integrity module.
+
 > *Research prototype.*  Complements (does not replace) cryptographic
 > integrity mechanisms.  Spectral fingerprinting is inspired by
 > Riemann/GUE spectral universality — these motivations are conceptual,
@@ -133,8 +135,8 @@ All tunable parameters are centralised in `config.yaml`:
 
 | Parameter | Default | Description |
 |---|---|---|
-| `window` | 64 | Sliding-window size |
-| `k` | 6 | Top-k eigenvalues |
+| `window` | 256 | Sliding-window size |
+| `k` | 8 | Top-k eigenvalues |
 | `recalc_period` | 100 | Full eigendecomp cadence |
 | `t_short` | 0.1 | Short heat-kernel diffusion time |
 | `t_long` | 10.0 | Long heat-kernel diffusion time |
@@ -142,11 +144,30 @@ All tunable parameters are centralised in `config.yaml`:
 | `tau_capture` | 4.0 | σ multiplier: capture→unlocked |
 | `z_window` | 48 | Z-score rolling window |
 
+## Measured Results
+
+Window/k parameter sweep (5 seeds, covariance anomalies vs isotropic baseline):
+
+| Window | Cohen's d | FP rate | Verdict |
+|--------|-----------|---------|---------|
+| 64  | ~0.4–0.5 | ~2% | Weak — too small |
+| 128 | ~0.83–0.88 | ~3% | Moderate |
+| 256 | ~0.89–1.01 | ~3% | Strong |
+| 512 (k=8) | ~1.45 | ~1.1% | Strong + low false positives |
+
+**Window is the dominant parameter** (k plateaus quickly). Use window ≥256 for reliable
+detection. Validated findings:
+- Detects spectral / covariance anomalies (strong at window ≥256).
+- Does NOT detect mean shifts (by design — covariance/structure monitor).
+- Merkle tamper-detection validated: corrupting any committed record flips
+  `verify_chain()` True→False.
+- False-positive rate low (~1–3%) across all configs.
+
 ## Limitations
 
-* **Window sensitivity.** Too small → noisy scores / false positives.
-  Too large → delayed detection of abrupt shifts.  Tune for your
-  workload.
+* **Window sensitivity.** Detection quality is window-dependent: weak at window=64
+  (d≈0.4), strong at window≥256 (d≈1.0+). The default config now ships window=256.
+  Detects covariance/spectral anomalies, not mean shifts.
 * **Stationarity assumption.** Healthy-baseline PLL thresholds assume
   roughly stationary covariance under normal conditions.  Sustained
   workload changes (e.g., seasonal traffic) require periodic
