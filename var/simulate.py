@@ -30,6 +30,11 @@ import pathlib
 import sys
 from typing import Any, Dict
 
+# Allow running as a plain script (``python var/simulate.py``) without a prior
+# editable install: put the repo root on sys.path so ``import var`` resolves.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+
 import numpy as np
 
 from var.hybrid_scorer import HybridAnomalyScorer
@@ -43,14 +48,17 @@ DEFAULTS: Dict[str, Any] = dict(
     n=600,
     dim=16,
     seed=7,
-    window=64,
-    k=6,
+    window=256,          # window>=256 for strong detection (see README)
+    k=8,
     t_short=0.1,
     t_long=10.0,
     tau_stable=2.0,
     tau_capture=4.0,
     z_window=48,
     recalc_period=100,
+    rupture_sigma=6.0,   # spectral rupture threshold in baseline σ
+    rupture_hysteresis=3,
+    calib_steps=150,     # healthy-baseline calibration length
 )
 
 # Bounds for integer config parameters: (min, max)
@@ -62,6 +70,8 @@ _INT_BOUNDS: Dict[str, tuple] = {
     "k": (1, 512),
     "z_window": (2, 10_000),
     "recalc_period": (1, 100_000),
+    "rupture_hysteresis": (1, 10_000),
+    "calib_steps": (2, 100_000),
 }
 
 # Bounds for float config parameters: (min, max)
@@ -70,6 +80,7 @@ _FLOAT_BOUNDS: Dict[str, tuple] = {
     "t_long": (1e-6, 1e6),
     "tau_stable": (0.01, 100.0),
     "tau_capture": (0.01, 100.0),
+    "rupture_sigma": (0.1, 1000.0),
 }
 
 
@@ -197,6 +208,9 @@ def run_scenario(name: str, stream: np.ndarray, outdir: str,
         tau_stable=cfg["tau_stable"],
         tau_capture=cfg["tau_capture"],
         z_window=cfg["z_window"],
+        rupture_sigma=cfg["rupture_sigma"],
+        rupture_hysteresis=cfg["rupture_hysteresis"],
+        calib_steps=cfg["calib_steps"],
     )
 
     for x in stream:
@@ -242,6 +256,18 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--config", type=str, default=None,
         help="Path to YAML config file for tunable parameters")
+    # Direct CLI overrides for the most common knobs (take precedence over
+    # both DEFAULTS and any --config value).
+    parser.add_argument("--n", type=int, default=None,
+                        help="Number of events per stream")
+    parser.add_argument("--dim", type=int, default=None,
+                        help="Dimensionality of event vectors")
+    parser.add_argument("--seed", type=int, default=None,
+                        help="RNG seed for reproducibility")
+    parser.add_argument("--window", type=int, default=None,
+                        help="Spectral sliding-window size")
+    parser.add_argument("--k", type=int, default=None,
+                        help="Number of top eigenvalues to track")
     args = parser.parse_args(argv)
 
     # config
@@ -249,7 +275,13 @@ def main(argv: list[str] | None = None) -> None:
         cfg = load_config(args.config)
     else:
         cfg = dict(DEFAULTS)
-        cfg = _validate_config(cfg)
+
+    # apply CLI overrides, then (re)validate the merged config
+    overrides = {key: getattr(args, key)
+                 for key in ("n", "dim", "seed", "window", "k")
+                 if getattr(args, key) is not None}
+    cfg.update(overrides)
+    cfg = _validate_config(cfg)
 
     # output dir
     if args.output_dir:

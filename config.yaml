@@ -21,3 +21,8 @@ tau_capture: 4.0      # σ multiplier: capture → unlocked boundary
 
 # Z-score normalisation
 z_window: 48          # rolling window for z-score of drift features
+
+# Spectral rupture detector (primary detection signal)
+rupture_sigma: 6.0      # threshold in baseline σ above healthy W2-drift mean
+rupture_hysteresis: 3   # consecutive elevated samples before a rupture fires
+calib_steps: 150        # initial healthy samples used to calibrate the baseline

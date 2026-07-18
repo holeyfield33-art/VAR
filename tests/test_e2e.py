@@ -182,3 +182,54 @@ class TestConfigPropagation:
             outdir = str(tmp_path / "cfg_test")
             main(["--clean", "--config", cfg_path, "--output_dir", outdir])
             assert os.path.exists(os.path.join(outdir, "clean_append_only.png"))
+
+
+# ====================================================================== #
+#  End-to-end rupture detection (BUG-V2 regression guard)                 #
+# ====================================================================== #
+
+class TestEndToEndDetection:
+    """The demo must actually demonstrate detection: a tampered stream
+    produces spectral ruptures, a clean stream produces none.
+
+    This guards BUG-V2, where rupture detection rode on the PLL phase
+    angle and washed the anomaly out (``ruptures: 0`` on tampered data).
+    """
+
+    @staticmethod
+    def _ruptures(stream, window, k=8, calib_steps=150):
+        scorer = HybridAnomalyScorer(dim=stream.shape[1], window=window, k=k,
+                                     z_window=48, calib_steps=calib_steps)
+        for x in stream:
+            scorer.score(x)
+        ruptures = sum(1 for _, kind in scorer.transitions if kind == "rupture")
+        return scorer, ruptures
+
+    def test_demo_defaults_tampered_has_ruptures(self):
+        """Shipped demo params (seed=7, window=256) → tampered fires."""
+        stream = generate_tampered_stream(600, 16, seed=7)
+        scorer, ruptures = self._ruptures(stream, window=256)
+        assert ruptures >= 1
+        assert scorer.spectral.verify_chain()
+
+    def test_demo_defaults_clean_no_ruptures(self):
+        """Shipped demo params (seed=7, window=256) → clean stays calm."""
+        stream = generate_clean_stream(600, 16, seed=7)
+        _, ruptures = self._ruptures(stream, window=256)
+        assert ruptures == 0
+
+    @pytest.mark.parametrize("seed", [0, 1, 2, 3, 4])
+    def test_multiseed_separation(self, seed):
+        """Across seeds: tampered fires, clean is silent (window=128)."""
+        clean = generate_clean_stream(600, 16, seed=seed)
+        tamp = generate_tampered_stream(600, 16, seed=seed)
+        _, clean_r = self._ruptures(clean, window=128)
+        _, tamp_r = self._ruptures(tamp, window=128)
+        assert clean_r == 0
+        assert tamp_r >= 1
+
+    def test_main_tampered_run_smoke(self, tmp_path):
+        """main() --tamper completes and writes the plot with defaults."""
+        outdir = str(tmp_path / "tamp")
+        main(["--tamper", "--output_dir", outdir])
+        assert os.path.exists(os.path.join(outdir, "tampered_stream.png"))
