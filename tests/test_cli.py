@@ -83,11 +83,12 @@ class TestConfigRoundTrip:
         cfg_path = os.path.join(os.path.dirname(__file__), "..", "config.yaml")
         if os.path.exists(cfg_path):
             cfg = load_config(cfg_path)
-            assert cfg["n"] == 600
+            assert cfg["n"] == 1200
             assert cfg["dim"] == 16
             assert cfg["seed"] == 7
             assert cfg["window"] == 256
             assert cfg["k"] == 8
+            assert cfg["calib_len"] == 100
 
     def test_custom_config_overrides(self, tmp_path):
         f = tmp_path / "custom.yaml"

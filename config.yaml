@@ -2,7 +2,7 @@
 # Loaded by: python var/simulate.py --config config.yaml
 
 # Stream generation
-n: 600                # number of events per stream
+n: 1200               # events per stream; healthy prefix (n//3) must exceed window+calib_len
 dim: 16               # dimensionality of event vectors
 seed: 7               # RNG seed for reproducibility
 
@@ -23,6 +23,10 @@ tau_capture: 4.0      # σ multiplier: capture → unlocked boundary
 z_window: 48          # rolling window for z-score of drift features
 
 # Spectral rupture detector (primary detection signal)
-rupture_sigma: 6.0      # threshold in baseline σ above healthy W2-drift mean
+# Warmup is tied to `window`: the baseline is learned only after the sliding
+# window is full, so it reflects the stationary drift regime (not the inflated
+# window-fill transient). This needs window+calib_len healthy samples before
+# any anomaly — hence n above.
+rupture_sigma: 6.0      # threshold in robust-σ (1.4826·MAD) above baseline median
 rupture_hysteresis: 3   # consecutive elevated samples before a rupture fires
-calib_steps: 150        # initial healthy samples used to calibrate the baseline
+calib_len: 100          # post-warmup healthy samples used to calibrate the baseline
