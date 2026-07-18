@@ -45,7 +45,7 @@ log = logging.getLogger(__name__)
 #  Default parameters (overridden by config.yaml when supplied)       #
 # ------------------------------------------------------------------ #
 DEFAULTS: Dict[str, Any] = dict(
-    n=600,
+    n=1200,              # healthy prefix (n//3) must exceed window+calib_len
     dim=16,
     seed=7,
     window=256,          # window>=256 for strong detection (see README)
@@ -58,7 +58,7 @@ DEFAULTS: Dict[str, Any] = dict(
     recalc_period=100,
     rupture_sigma=6.0,   # spectral rupture threshold in baseline σ
     rupture_hysteresis=3,
-    calib_steps=150,     # healthy-baseline calibration length
+    calib_len=100,       # post-warmup healthy-baseline calibration length
 )
 
 # Bounds for integer config parameters: (min, max)
@@ -71,7 +71,7 @@ _INT_BOUNDS: Dict[str, tuple] = {
     "z_window": (2, 10_000),
     "recalc_period": (1, 100_000),
     "rupture_hysteresis": (1, 10_000),
-    "calib_steps": (2, 100_000),
+    "calib_len": (2, 100_000),
 }
 
 # Bounds for float config parameters: (min, max)
@@ -210,11 +210,20 @@ def run_scenario(name: str, stream: np.ndarray, outdir: str,
         z_window=cfg["z_window"],
         rupture_sigma=cfg["rupture_sigma"],
         rupture_hysteresis=cfg["rupture_hysteresis"],
-        calib_steps=cfg["calib_steps"],
+        calib_len=cfg["calib_len"],
     )
 
     for x in stream:
         scorer.score(x)
+
+    # Warn if the detector never calibrated (stream too short for
+    # warmup + calib_len healthy samples): ruptures are then meaningless.
+    det = scorer.rupture_detector
+    if not det.calibrated:
+        log.warning("[%s] rupture detector did not calibrate "
+                    "(need >= %d healthy samples, got %d); "
+                    "rupture counts are not meaningful",
+                    name, det.calib_end, len(stream))
 
     # verify Merkle chain
     chain_ok = scorer.spectral.verify_chain()

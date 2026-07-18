@@ -16,33 +16,54 @@ follows the same methodology as the README's measured benchmarks — establish
 a healthy baseline, then flag departures from it — rather than an adaptive
 rolling z-score, which re-baselines onto a sustained anomaly and erases it.
 
+Why the ``warmup`` matters
+--------------------------
+The W2 drift is **only stationary once the sliding window is full**.  While
+the ``RollingW2SpectralMonitor`` window is still filling, each appended
+vector is a large fraction of the buffer, so consecutive spectra move a lot
+and the drift is inflated (empirically ~3x the steady-state level at window
+half-fill, decaying to ~1x once full).  Calibrating over that transient
+learns an inflated median **and** an inflated spread, producing a threshold
+that is far too high — which silently suppresses real, subtle anomalies at
+steady state.
+
+The detector therefore **skips the first ``warmup`` samples** before
+collecting its baseline.  Callers should set ``warmup`` to at least the
+spectral window size so calibration happens on the full-window regime;
+``HybridAnomalyScorer`` does this automatically (``warmup = window``).
+
 Method
 ------
-1. **Calibration.**  Collect the W2 drift over the first ``calib_steps``
-   samples (skipping the first ``calib_skip`` warm-up samples where the
-   sliding window is still filling).  Estimate ``μ`` and ``σ`` of the healthy
-   baseline.  This encodes the documented stationarity assumption: the
-   opening segment of the stream is assumed representative of normal
-   operation.
-2. **Detection.**  After calibration, a sample is *elevated* when
-   ``w2 > μ + rupture_sigma · σ``.  A **rupture** event fires once elevation
-   has held for ``hysteresis`` consecutive samples (suppressing isolated
-   blips); a **lock** event fires when the signal returns below threshold
-   and stays there for ``hysteresis`` consecutive samples.
+1. **Warm up.**  Ignore the first ``warmup`` samples (window fill / drift
+   transient).
+2. **Calibrate.**  Collect the next ``calib_len`` samples and estimate a
+   robust baseline: median and MAD (median absolute deviation).  Robust
+   statistics stop a single glitch during calibration from inflating the
+   threshold the way mean / σ would.
+3. **Detect.**  A sample is *elevated* when
+   ``w2 > median + rupture_sigma · (1.4826 · MAD)``.  A **rupture** fires
+   once elevation has held for ``hysteresis`` consecutive samples; a
+   **lock** fires when the signal returns below threshold and holds for
+   ``hysteresis`` consecutive samples.
 
-If the stream is shorter than ``calib_steps`` the detector never leaves the
-``CALIBRATING`` state and emits no events — a safe, silent no-op rather than
-firing on an un-calibrated threshold.
+This requires ``warmup + calib_len`` samples of healthy operation before an
+anomaly appears (the documented stationarity assumption made concrete).  If
+the stream ends first the detector never leaves ``CALIBRATING``, emits no
+events, and reports ``calibrated is False`` — a safe, silent no-op that a
+caller can surface as a warning rather than a mis-calibrated threshold.
 """
 
 from __future__ import annotations
 
 import enum
+import logging
 from collections import deque
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
 import numpy as np
+
+log = logging.getLogger(__name__)
 
 
 class RuptureState(enum.Enum):
@@ -57,29 +78,30 @@ class SpectralRuptureDetector:
 
     Parameters
     ----------
-    calib_steps : int
-        Number of initial samples used to establish the healthy baseline.
-    calib_skip : int
-        Leading warm-up samples excluded from calibration (the sliding
-        window is still filling and drift is transient).  Must be
-        ``< calib_steps``.
+    warmup : int
+        Leading samples excluded from calibration (the sliding window is
+        still filling and the drift is a decaying transient).  Set this to
+        at least the spectral window size.
+    calib_len : int
+        Number of post-warmup samples used to estimate the healthy baseline.
     rupture_sigma : float
-        Threshold in units of baseline σ above the baseline mean.
+        Threshold in robust-σ units (``1.4826 · MAD``) above the baseline
+        median.
     hysteresis : int
         Consecutive samples a threshold crossing must hold before a
         rupture / lock event is committed.  Suppresses flapping.
     """
 
-    calib_steps: int = 150
-    calib_skip: int = 10
+    warmup: int = 0
+    calib_len: int = 100
     rupture_sigma: float = 6.0
     hysteresis: int = 3
 
     def __post_init__(self) -> None:
-        if self.calib_skip < 0:
-            raise ValueError("calib_skip must be >= 0")
-        if self.calib_steps <= self.calib_skip:
-            raise ValueError("calib_steps must be greater than calib_skip")
+        if self.warmup < 0:
+            raise ValueError("warmup must be >= 0")
+        if self.calib_len < 2:
+            raise ValueError("calib_len must be >= 2")
         if self.hysteresis < 1:
             raise ValueError("hysteresis must be >= 1")
         if self.rupture_sigma <= 0:
@@ -88,13 +110,27 @@ class SpectralRuptureDetector:
         self._calib_buf: deque[float] = deque()
         self.state: RuptureState = RuptureState.CALIBRATING
         self.threshold: Optional[float] = None
-        self.baseline_mean: Optional[float] = None
-        self.baseline_std: Optional[float] = None
+        self.baseline_median: Optional[float] = None
+        self.baseline_scale: Optional[float] = None
 
         self._step: int = 0
         self._consec_above: int = 0
         self._consec_below: int = 0
         self.events: List[Tuple[int, str]] = []  # (step, "rupture"|"lock")
+
+    # -------------------------------------------------------------------- #
+
+    @property
+    def calibrated(self) -> bool:
+        """True once a finite baseline threshold has been established."""
+        return (self.state is not RuptureState.CALIBRATING
+                and self.threshold is not None
+                and bool(np.isfinite(self.threshold)))
+
+    @property
+    def calib_end(self) -> int:
+        """Step index at which calibration finalises."""
+        return self.warmup + self.calib_len
 
     # -------------------------------------------------------------------- #
 
@@ -108,9 +144,9 @@ class SpectralRuptureDetector:
         self._step += 1
 
         if self.state is RuptureState.CALIBRATING:
-            if step >= self.calib_skip:
+            if step >= self.warmup:
                 self._calib_buf.append(float(w2))
-            if step + 1 >= self.calib_steps:
+            if step + 1 >= self.calib_end:
                 self._finalize_calibration()
             return None
 
@@ -139,16 +175,28 @@ class SpectralRuptureDetector:
     # -------------------------------------------------------------------- #
 
     def _finalize_calibration(self) -> None:
-        if len(self._calib_buf) < 2:
+        arr = np.asarray(self._calib_buf, dtype=float)
+        if arr.size < 2:
             # Not enough healthy samples to form a baseline: stay silent.
-            self.baseline_mean = float(np.mean(self._calib_buf)) if self._calib_buf else 0.0
-            self.baseline_std = 0.0
+            log.warning("SpectralRuptureDetector: only %d calibration "
+                        "sample(s); detector will not fire.", int(arr.size))
+            self.baseline_median = float(arr.mean()) if arr.size else 0.0
+            self.baseline_scale = 0.0
             self.threshold = float("inf")
         else:
-            arr = np.asarray(self._calib_buf, dtype=float)
-            self.baseline_mean = float(arr.mean())
-            self.baseline_std = float(arr.std())
-            self.threshold = self.baseline_mean + self.rupture_sigma * self.baseline_std
+            median = float(np.median(arr))
+            mad = float(np.median(np.abs(arr - median)))
+            scale = 1.4826 * mad
+            if scale < 1e-12:
+                # Degenerate MAD (near-constant baseline): fall back to std.
+                scale = float(arr.std())
+            self.baseline_median = median
+            self.baseline_scale = scale
+            if scale < 1e-12:
+                # Perfectly constant baseline — never fire on equal values.
+                self.threshold = float("inf")
+            else:
+                self.threshold = median + self.rupture_sigma * scale
         self.state = RuptureState.CALM
 
     # -------------------------------------------------------------------- #

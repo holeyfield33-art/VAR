@@ -194,35 +194,43 @@ class TestEndToEndDetection:
 
     This guards BUG-V2, where rupture detection rode on the PLL phase
     angle and washed the anomaly out (``ruptures: 0`` on tampered data).
+
+    The detector calibrates after ``warmup = window`` samples, so the
+    stream must stay healthy for ``window + calib_len`` samples before the
+    injected anomaly (at ``n // 3``).  These use ``n = 1200`` so the demo
+    default ``window = 256`` (warmup 256 + calib_len 100 = 356 < 400).
     """
 
+    N = 1200  # healthy prefix n//3 = 400 > window(256) + calib_len(100)
+
     @staticmethod
-    def _ruptures(stream, window, k=8, calib_steps=150):
+    def _ruptures(stream, window, k=8):
         scorer = HybridAnomalyScorer(dim=stream.shape[1], window=window, k=k,
-                                     z_window=48, calib_steps=calib_steps)
+                                     z_window=48)  # warmup defaults to window
         for x in stream:
             scorer.score(x)
+        assert scorer.rupture_detector.calibrated, "detector must calibrate"
         ruptures = sum(1 for _, kind in scorer.transitions if kind == "rupture")
         return scorer, ruptures
 
     def test_demo_defaults_tampered_has_ruptures(self):
         """Shipped demo params (seed=7, window=256) → tampered fires."""
-        stream = generate_tampered_stream(600, 16, seed=7)
+        stream = generate_tampered_stream(self.N, 16, seed=7)
         scorer, ruptures = self._ruptures(stream, window=256)
         assert ruptures >= 1
         assert scorer.spectral.verify_chain()
 
     def test_demo_defaults_clean_no_ruptures(self):
         """Shipped demo params (seed=7, window=256) → clean stays calm."""
-        stream = generate_clean_stream(600, 16, seed=7)
+        stream = generate_clean_stream(self.N, 16, seed=7)
         _, ruptures = self._ruptures(stream, window=256)
         assert ruptures == 0
 
     @pytest.mark.parametrize("seed", [0, 1, 2, 3, 4])
     def test_multiseed_separation(self, seed):
         """Across seeds: tampered fires, clean is silent (window=128)."""
-        clean = generate_clean_stream(600, 16, seed=seed)
-        tamp = generate_tampered_stream(600, 16, seed=seed)
+        clean = generate_clean_stream(self.N, 16, seed=seed)
+        tamp = generate_tampered_stream(self.N, 16, seed=seed)
         _, clean_r = self._ruptures(clean, window=128)
         _, tamp_r = self._ruptures(tamp, window=128)
         assert clean_r == 0

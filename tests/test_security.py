@@ -136,7 +136,7 @@ class TestConfigBounds:
     def test_valid_config_passes(self):
         cfg = dict(DEFAULTS)
         result = _validate_config(cfg)
-        assert result["n"] == 600
+        assert result["n"] == 1200
         assert result["dim"] == 16
 
     def test_huge_tau_rejected(self):

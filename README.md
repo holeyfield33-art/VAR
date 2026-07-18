@@ -134,16 +134,34 @@ Ruptures and locks are driven by the **calibrated spectral rupture
 detector** (`var/detector.py`) operating directly on the Wasserstein-2
 drift signal — the signal validated in *Measured Results*:
 
-1. **Calibrate.** Estimate the healthy baseline mean/σ of W2 drift over the
-   first `calib_steps` samples (skipping the sliding-window warm-up).
-2. **Detect.** Flag a sample as elevated when
-   `w2 > μ + rupture_sigma · σ`. A **rupture** fires once elevation holds
-   for `rupture_hysteresis` consecutive samples; a **lock** fires when the
-   signal settles back below threshold for the same span.
+1. **Warm up.** Skip the first `warmup` samples. The W2 drift is only
+   stationary once the sliding window is *full*; while it fills, each new
+   vector is a large fraction of the buffer and the drift is inflated
+   (~3× the steady-state level at half-fill). `warmup` defaults to the
+   spectral `window` so calibration never sees that transient.
+2. **Calibrate.** Over the next `calib_len` samples, estimate a **robust**
+   baseline — median and MAD (median absolute deviation) — so a single
+   glitch can't inflate the threshold the way mean/σ would.
+3. **Detect.** Flag a sample as elevated when
+   `w2 > median + rupture_sigma · (1.4826 · MAD)`. A **rupture** fires once
+   elevation holds for `rupture_hysteresis` consecutive samples; a **lock**
+   fires when the signal settles back below threshold for the same span.
 
 This deliberately uses a *fixed* healthy baseline rather than a fully
 adaptive rolling z-score, which would re-baseline onto a sustained anomaly
-and erase it.
+and erase it. It requires **`warmup + calib_len` healthy samples before any
+anomaly** (the stationarity assumption made concrete); if the stream is
+shorter the detector stays silent and reports `calibrated is False` rather
+than firing on a mis-calibrated threshold. This is why the demo ships
+`n = 1200` (healthy prefix `n//3 = 400 > 256 + 100`).
+
+> **Calibrating on the transient inflates the threshold.** An earlier
+> version calibrated over samples 10–150 regardless of `window`; for
+> `window = 256` that is entirely within the window-fill transient, so the
+> baseline `σ` was ~8× too large and *real, subtle* anomalies at steady
+> state were silently missed. Tying `warmup` to `window` fixed this and, as
+> a side effect, made every benchmark seed fire (previously seed 0 was
+> missed).
 
 > **Note on the PLL.** The `PLLDriftMonitor` is retained as a *secondary,
 > experimental* signal (state colouring in plots). Its phase projection
@@ -181,9 +199,13 @@ All tunable parameters are centralised in `config.yaml`:
 | `tau_stable` | 2.0 | σ multiplier: locked→capture (PLL, secondary) |
 | `tau_capture` | 4.0 | σ multiplier: capture→unlocked (PLL, secondary) |
 | `z_window` | 48 | Z-score rolling window |
-| `rupture_sigma` | 6.0 | Rupture threshold in baseline σ above healthy W2-drift mean |
+| `rupture_sigma` | 6.0 | Rupture threshold in robust-σ (1.4826·MAD) above the baseline median |
 | `rupture_hysteresis` | 3 | Consecutive elevated samples before a rupture fires |
-| `calib_steps` | 150 | Initial healthy samples used to calibrate the baseline |
+| `calib_len` | 100 | Post-warmup healthy samples used to calibrate the baseline (warmup = `window`) |
+
+The rupture detector calibrates only after the sliding window is full
+(`warmup = window`), so the demo `n` (1200) is sized to give
+`window + calib_len` healthy samples before the injected anomaly at `n//3`.
 
 ## Measured Results
 

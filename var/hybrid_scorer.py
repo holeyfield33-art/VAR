@@ -76,8 +76,15 @@ class HybridAnomalyScorer:
     rupture_hysteresis : int
         Consecutive elevated/settled samples required to commit a
         rupture / lock event.
-    calib_steps : int
-        Initial samples used to calibrate the healthy W2-drift baseline.
+    calib_len : int
+        Number of post-warmup samples used to calibrate the healthy
+        W2-drift baseline.
+    warmup : int, optional
+        Samples to skip before calibrating.  Defaults to ``window`` so the
+        baseline is learned on the stationary, full-window drift regime
+        rather than the inflated window-fill transient.  The stream must
+        therefore stay healthy for at least ``warmup + calib_len`` samples
+        before any anomaly (see ``var/detector.py``).
 
     Notes
     -----
@@ -101,7 +108,8 @@ class HybridAnomalyScorer:
         z_window: int = 64,
         rupture_sigma: float = 6.0,
         rupture_hysteresis: int = 3,
-        calib_steps: int = 150,
+        calib_len: int = 100,
+        warmup: Optional[int] = None,
     ):
         self.spectral = RollingW2SpectralMonitor(dim, window, k)
         # PLL takes 3-dim drift features: (Δh_short, Δh_long, w2)
@@ -110,9 +118,12 @@ class HybridAnomalyScorer:
             tau_stable=tau_stable,
             tau_capture=tau_capture,
         )
-        # Primary detector: calibrated healthy-baseline on the W2 drift signal.
+        # Primary detector: calibrated healthy-baseline on the W2 drift
+        # signal.  Skip the window-fill transient (warmup defaults to the
+        # spectral window) so the baseline reflects the stationary regime.
         self.rupture_detector = SpectralRuptureDetector(
-            calib_steps=calib_steps,
+            warmup=window if warmup is None else warmup,
+            calib_len=calib_len,
             rupture_sigma=rupture_sigma,
             hysteresis=rupture_hysteresis,
         )
