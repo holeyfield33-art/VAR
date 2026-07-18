@@ -37,6 +37,7 @@ from numpy.typing import NDArray
 
 from .spectral import RollingW2SpectralMonitor
 from .pll_monitor import PLLDriftMonitor, PLLState
+from .detector import SpectralRuptureDetector
 
 
 # --------------------------------------------------------------------------- #
@@ -70,6 +71,22 @@ class HybridAnomalyScorer:
         PLL adaptive threshold multipliers.
     z_window : int
         Window for z-score normalisation of drift components.
+    rupture_sigma : float
+        Threshold (in baseline σ) for the primary spectral rupture detector.
+    rupture_hysteresis : int
+        Consecutive elevated/settled samples required to commit a
+        rupture / lock event.
+    calib_steps : int
+        Initial samples used to calibrate the healthy W2-drift baseline.
+
+    Notes
+    -----
+    Ruptures and locks are driven by the calibrated **spectral** rupture
+    detector on the W2 drift signal — the validated detector.  The PLL
+    (``self.pll``) is retained as a *secondary, experimental* signal used
+    only for state colouring in plots; its phase-angle projection is
+    scale-invariant and does not reliably fire on magnitude anomalies
+    (see ``var/detector.py``).
     """
 
     def __init__(
@@ -82,6 +99,9 @@ class HybridAnomalyScorer:
         tau_stable: float = 2.0,
         tau_capture: float = 4.0,
         z_window: int = 64,
+        rupture_sigma: float = 6.0,
+        rupture_hysteresis: int = 3,
+        calib_steps: int = 150,
     ):
         self.spectral = RollingW2SpectralMonitor(dim, window, k)
         # PLL takes 3-dim drift features: (Δh_short, Δh_long, w2)
@@ -89,6 +109,12 @@ class HybridAnomalyScorer:
             proj_dim=3,
             tau_stable=tau_stable,
             tau_capture=tau_capture,
+        )
+        # Primary detector: calibrated healthy-baseline on the W2 drift signal.
+        self.rupture_detector = SpectralRuptureDetector(
+            calib_steps=calib_steps,
+            rupture_sigma=rupture_sigma,
+            hysteresis=rupture_hysteresis,
         )
         self.t_short = t_short
         self.t_long = t_long
@@ -142,18 +168,15 @@ class HybridAnomalyScorer:
 
         fused = float(np.sqrt(z_short**2 + z_long**2 + z_w2**2))
 
-        # PLL tick
+        # PLL tick (secondary/experimental signal — used only for colouring)
         drift_feat = np.array([z_short, z_long, z_w2])
         reading = self.pll.tick(drift_feat)
 
-        # detect transitions
+        # Primary rupture detection: calibrated baseline on the raw W2 drift.
         step = len(self.fused_scores)
-        if len(self.pll_states) > 0:
-            prev_state = self.pll_states[-1]
-            if prev_state != PLLState.LOCKED and reading.state == PLLState.LOCKED:
-                self.transitions.append((step, "lock"))
-            if prev_state == PLLState.LOCKED and reading.state == PLLState.UNLOCKED:
-                self.transitions.append((step, "rupture"))
+        event = self.rupture_detector.update(w2)
+        if event is not None:
+            self.transitions.append((step, event))
 
         # store
         self.dh_short_series.append(dh_short)

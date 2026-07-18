@@ -14,11 +14,12 @@
 | Module | Purpose |
 |---|---|
 | `var/spectral.py` | Rolling Wasserstein-2 spectral invariant with incremental top-k eigenvalue tracking (subspace iteration + periodic full recompute) and Merkle-linked hash chain |
-| `var/pll_monitor.py` | Streaming PLL-style drift monitor with hashed phase projection, adaptive σ-thresholds (τ_stable, τ_capture), hysteresis, and cycle-slip reset |
-| `var/hybrid_scorer.py` | Hybrid anomaly scorer fusing short/long heat-kernel drift with pole-based W2 drift; visualises lock/rupture transitions |
+| `var/detector.py` | **Primary** rupture detector: calibrated healthy-baseline threshold on the W2 drift signal, with hysteresis. Emits lock/rupture events |
+| `var/pll_monitor.py` | *Secondary / experimental* PLL-style drift monitor (hashed phase projection, adaptive σ-thresholds, hysteresis, cycle-slip reset). Retained for state colouring — see note below |
+| `var/hybrid_scorer.py` | Hybrid anomaly scorer fusing short/long heat-kernel drift with pole-based W2 drift; drives the spectral rupture detector and visualises lock/rupture transitions |
 | `var/simulate.py` | Simulation driver with `argparse` CLI — clean, tampered, and Merkle-tamper-detection demos |
 | `config.yaml` | Central YAML config for all tunable parameters |
-| `tests/test_var.py` | Unit tests (pytest) covering spectral, PLL, and hybrid modules |
+| `tests/` | Pytest suite (130 tests) covering spectral, detector, PLL, hybrid, CLI, security, and end-to-end scenarios |
 
 ## Quick start
 
@@ -29,6 +30,17 @@ python var/simulate.py --clean              # clean stream only
 python var/simulate.py --tamper             # tampered stream only
 python var/simulate.py --output_dir results # custom output folder
 python var/simulate.py --config config.yaml # load params from YAML
+```
+
+`simulate.py` bootstraps its own import path, so the commands above work
+straight from a checkout (no `pip install -e .` required).
+
+Common parameters can also be overridden directly on the CLI — these win
+over both the built-in defaults and any `--config` file:
+
+```bash
+python var/simulate.py --tamper --n 1200 --window 128 --k 8 --seed 3
+# --n, --dim, --seed, --window, --k
 ```
 
 Output plots are written to `output/` (or the directory specified by `--output_dir`).
@@ -58,11 +70,13 @@ Event stream
            │  3-d drift feature f = [z(W2), z(Δh_short), z(Δh_long)]
            ▼
 ┌──────────────────────────────┐
-│  PLLDriftMonitor             │  hashed phase projection → phase error
-│  (var/pll_monitor.py)        │  → adaptive σ thresholds → state machine
-└──────────────────────────────┘
-           │
-    LOCKED / CAPTURE / UNLOCKED
+│  SpectralRuptureDetector     │  calibrated healthy baseline on W2 drift
+│  (var/detector.py)  PRIMARY  │  → μ + rupture_sigma·σ threshold + hysteresis
+└──────────┬───────────────────┘
+           │        (PLLDriftMonitor runs in parallel as a secondary,
+           │         experimental signal used only for plot colouring)
+           ▼
+      LOCK / RUPTURE events
 ```
 
 ## Incremental top-k eigenvalue update
@@ -114,6 +128,30 @@ JSON encoding ensures cross-platform reproducibility (avoids endian /
 dtype variance of raw `tobytes`).  Tampering any record invalidates all
 successors — verified in O(n) full-chain or O(1) incremental.
 
+## Rupture detection (primary)
+
+Ruptures and locks are driven by the **calibrated spectral rupture
+detector** (`var/detector.py`) operating directly on the Wasserstein-2
+drift signal — the signal validated in *Measured Results*:
+
+1. **Calibrate.** Estimate the healthy baseline mean/σ of W2 drift over the
+   first `calib_steps` samples (skipping the sliding-window warm-up).
+2. **Detect.** Flag a sample as elevated when
+   `w2 > μ + rupture_sigma · σ`. A **rupture** fires once elevation holds
+   for `rupture_hysteresis` consecutive samples; a **lock** fires when the
+   signal settles back below threshold for the same span.
+
+This deliberately uses a *fixed* healthy baseline rather than a fully
+adaptive rolling z-score, which would re-baseline onto a sustained anomaly
+and erase it.
+
+> **Note on the PLL.** The `PLLDriftMonitor` is retained as a *secondary,
+> experimental* signal (state colouring in plots). Its phase projection
+> `θ = atan2(a·f, b·f)` is scale-invariant, so a coordinated magnitude
+> spike — exactly what a covariance anomaly produces — barely moves the
+> phase and does not reliably trigger ruptures. Detection is therefore
+> anchored on the spectral drift detector above.
+
 ## PLL drift monitor
 
 The feature vector fed into the PLL is explicitly:
@@ -140,9 +178,12 @@ All tunable parameters are centralised in `config.yaml`:
 | `recalc_period` | 100 | Full eigendecomp cadence |
 | `t_short` | 0.1 | Short heat-kernel diffusion time |
 | `t_long` | 10.0 | Long heat-kernel diffusion time |
-| `tau_stable` | 2.0 | σ multiplier: locked→capture |
-| `tau_capture` | 4.0 | σ multiplier: capture→unlocked |
+| `tau_stable` | 2.0 | σ multiplier: locked→capture (PLL, secondary) |
+| `tau_capture` | 4.0 | σ multiplier: capture→unlocked (PLL, secondary) |
 | `z_window` | 48 | Z-score rolling window |
+| `rupture_sigma` | 6.0 | Rupture threshold in baseline σ above healthy W2-drift mean |
+| `rupture_hysteresis` | 3 | Consecutive elevated samples before a rupture fires |
+| `calib_steps` | 150 | Initial healthy samples used to calibrate the baseline |
 
 ## Measured Results
 
@@ -158,6 +199,9 @@ Window/k parameter sweep (5 seeds, covariance anomalies vs isotropic baseline):
 **Window is the dominant parameter** (k plateaus quickly). Use window ≥256 for reliable
 detection. Validated findings:
 - Detects spectral / covariance anomalies (strong at window ≥256).
+- End-to-end demo demonstrates detection: with default params the tampered
+  stream produces spectral ruptures while the clean stream produces none
+  (verified across seeds 0–4; guarded by `tests/test_e2e.py`).
 - Does NOT detect mean shifts (by design — covariance/structure monitor).
 - Merkle tamper-detection validated: corrupting any committed record flips
   `verify_chain()` True→False.

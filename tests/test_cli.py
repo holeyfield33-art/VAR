@@ -86,8 +86,8 @@ class TestConfigRoundTrip:
             assert cfg["n"] == 600
             assert cfg["dim"] == 16
             assert cfg["seed"] == 7
-            assert cfg["window"] == 64
-            assert cfg["k"] == 6
+            assert cfg["window"] == 256
+            assert cfg["k"] == 8
 
     def test_custom_config_overrides(self, tmp_path):
         f = tmp_path / "custom.yaml"
@@ -124,3 +124,31 @@ class TestExitCodes:
         """Invalid config should raise SystemExit."""
         with pytest.raises(SystemExit):
             main(["--config", "/nonexistent/config.yaml"])
+
+
+# ====================================================================== #
+#  CLI parameter overrides                                                #
+# ====================================================================== #
+
+class TestCliOverrides:
+    def test_cli_overrides_run(self, tmp_path):
+        """--n/--dim/--seed/--window/--k should run without error."""
+        outdir = str(tmp_path / "out")
+        main(["--clean", "--n", "80", "--dim", "6", "--seed", "3",
+              "--window", "20", "--k", "3", "--output_dir", outdir])
+        assert os.path.exists(os.path.join(outdir, "clean_append_only.png"))
+
+    def test_cli_override_beats_config(self, tmp_path):
+        """A --window override must take precedence over --config."""
+        cfg_file = tmp_path / "c.yaml"
+        cfg_file.write_text("n: 60\ndim: 4\nwindow: 32\nk: 2\n")
+        outdir = str(tmp_path / "out")
+        # window override to 16 should win over config's 32; k must stay < window
+        main(["--clean", "--config", str(cfg_file), "--window", "16",
+              "--output_dir", outdir])
+        assert os.path.exists(os.path.join(outdir, "clean_append_only.png"))
+
+    def test_cli_invalid_override_rejected(self):
+        """An out-of-bounds override should raise (k >= window)."""
+        with pytest.raises((SystemExit, ValueError)):
+            main(["--clean", "--window", "4", "--k", "8"])
