@@ -13,15 +13,15 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from var.spectral import (
+from var_spectral.spectral import (
     IncrementalTopKEigen,
     RollingW2SpectralMonitor,
     SpectralRecord,
     wasserstein1_spectrum,
     wasserstein2_spectrum,
 )
-from var.pll_monitor import PLLDriftMonitor, PLLState
-from var.hybrid_scorer import HybridAnomalyScorer, heat_kernel_signature
+from var_spectral.pll_monitor import PLLDriftMonitor, PLLState
+from var_spectral.hybrid_scorer import HybridAnomalyScorer, heat_kernel_signature
 
 
 # ====================================================================== #

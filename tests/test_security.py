@@ -15,7 +15,7 @@ import textwrap
 
 import pytest
 
-from var.simulate import (
+from var_spectral.simulate import (
     DEFAULTS,
     _validate_config,
     _validate_config_path,

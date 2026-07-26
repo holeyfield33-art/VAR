@@ -13,23 +13,49 @@
 
 | Module | Purpose |
 |---|---|
-| `var/spectral.py` | Rolling Wasserstein-2 spectral invariant with incremental top-k eigenvalue tracking (subspace iteration + periodic full recompute) and Merkle-linked hash chain |
-| `var/detector.py` | **Primary** rupture detector: calibrated healthy-baseline threshold on the W2 drift signal, with hysteresis. Emits lock/rupture events |
-| `var/pll_monitor.py` | *Secondary / experimental* PLL-style drift monitor (hashed phase projection, adaptive σ-thresholds, hysteresis, cycle-slip reset). Retained for state colouring — see note below |
-| `var/hybrid_scorer.py` | Hybrid anomaly scorer fusing short/long heat-kernel drift with pole-based W2 drift; drives the spectral rupture detector and visualises lock/rupture transitions |
-| `var/simulate.py` | Simulation driver with `argparse` CLI — clean, tampered, and Merkle-tamper-detection demos |
+| `var_spectral/spectral.py` | Rolling Wasserstein-2 spectral invariant with incremental top-k eigenvalue tracking (subspace iteration + periodic full recompute) and Merkle-linked hash chain |
+| `var_spectral/detector.py` | **Primary** rupture detector: calibrated healthy-baseline threshold on the W2 drift signal, with hysteresis. Emits lock/rupture events |
+| `var_spectral/pll_monitor.py` | *Secondary / experimental* PLL-style drift monitor (hashed phase projection, adaptive σ-thresholds, hysteresis, cycle-slip reset). Retained for state colouring — see note below |
+| `var_spectral/hybrid_scorer.py` | Hybrid anomaly scorer fusing short/long heat-kernel drift with pole-based W2 drift; drives the spectral rupture detector and visualises lock/rupture transitions |
+| `var_spectral/simulate.py` | Simulation driver with `argparse` CLI — clean, tampered, and Merkle-tamper-detection demos |
 | `config.yaml` | Central YAML config for all tunable parameters |
 | `tests/` | Pytest suite (130 tests) covering spectral, detector, PLL, hybrid, CLI, security, and end-to-end scenarios |
+
+## Naming
+
+| | |
+|---|---|
+| GitHub repository | `VAR` |
+| PyPI distribution | `var-spectral` |
+| Python import | `var_spectral` |
+
+Before 1.1.0 both the distribution and the import package were called `var`.
+That name is taken on PyPI by an unrelated project (portfolio Value-at-Risk,
+[ibaris/VaR](https://github.com/ibaris/VaR)) which also installs a top-level
+`var/` package — so `pip install var` fetched the wrong code, and in an
+environment holding both, `from var.detector import ...` resolved
+unpredictably.
+
+Legacy call sites can opt into an `import var` alias:
+
+```python
+import var_spectral.compat          # registers the alias, warns once
+from var.detector import SpectralRuptureDetector
+```
+
+The alias is registered at runtime rather than shipped as a `var/` directory,
+so installing this package can never shadow the other project. New code should
+import `var_spectral` directly.
 
 ## Quick start
 
 ```bash
 pip install -r requirements.txt
-python var/simulate.py                      # both scenarios
-python var/simulate.py --clean              # clean stream only
-python var/simulate.py --tamper             # tampered stream only
-python var/simulate.py --output_dir results # custom output folder
-python var/simulate.py --config config.yaml # load params from YAML
+python -m var_spectral.simulate                      # both scenarios
+python -m var_spectral.simulate --clean              # clean stream only
+python -m var_spectral.simulate --tamper             # tampered stream only
+python -m var_spectral.simulate --output_dir results # custom output folder
+python -m var_spectral.simulate --config config.yaml # load params from YAML
 ```
 
 `simulate.py` bootstraps its own import path, so the commands above work
@@ -39,7 +65,7 @@ Common parameters can also be overridden directly on the CLI — these win
 over both the built-in defaults and any `--config` file:
 
 ```bash
-python var/simulate.py --tamper --n 1200 --window 128 --k 8 --seed 3
+python -m var_spectral.simulate --tamper --n 1200 --window 128 --k 8 --seed 3
 # --n, --dim, --seed, --window, --k
 ```
 
@@ -57,22 +83,22 @@ pytest tests/ -v
 Event stream
     │
     ▼
-┌──────────────────────────────┐
-│  RollingW2SpectralMonitor    │  sliding window → incremental top-k eigen
-│  (var/spectral.py)           │  → W2 drift → Merkle chain
-└──────────┬───────────────────┘
+┌────────────────────────────────────┐
+│  RollingW2SpectralMonitor          │  sliding window → incremental top-k eigen
+│  (var_spectral/spectral.py)        │  → W2 drift → Merkle chain
+└──────────┬─────────────────────────┘
            │  eigenvalues + W2
            ▼
-┌──────────────────────────────┐
-│  HybridAnomalyScorer         │  heat-kernel Δh(t_s), Δh(t_l) + W2
-│  (var/hybrid_scorer.py)      │  → z-score fusion → scalar anomaly score
-└──────────┬───────────────────┘
+┌────────────────────────────────────┐
+│  HybridAnomalyScorer               │  heat-kernel Δh(t_s), Δh(t_l) + W2
+│  (var_spectral/hybrid_scorer.py)   │  → z-score fusion → scalar anomaly score
+└──────────┬─────────────────────────┘
            │  3-d drift feature f = [z(W2), z(Δh_short), z(Δh_long)]
            ▼
-┌──────────────────────────────┐
-│  SpectralRuptureDetector     │  calibrated healthy baseline on W2 drift
-│  (var/detector.py)  PRIMARY  │  → μ + rupture_sigma·σ threshold + hysteresis
-└──────────┬───────────────────┘
+┌────────────────────────────────────┐
+│  SpectralRuptureDetector  PRIMARY  │  calibrated healthy baseline on W2 drift
+│  (var_spectral/detector.py)        │  → μ + rupture_sigma·σ threshold + hysteresis
+└──────────┬─────────────────────────┘
            │        (PLLDriftMonitor runs in parallel as a secondary,
            │         experimental signal used only for plot colouring)
            ▼
@@ -131,7 +157,7 @@ successors — verified in O(n) full-chain or O(1) incremental.
 ## Rupture detection (primary)
 
 Ruptures and locks are driven by the **calibrated spectral rupture
-detector** (`var/detector.py`) operating directly on the Wasserstein-2
+detector** (`var_spectral/detector.py`) operating directly on the Wasserstein-2
 drift signal — the signal validated in *Measured Results*:
 
 1. **Warm up.** Skip the first `warmup` samples. The W2 drift is only

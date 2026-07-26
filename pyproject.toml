@@ -3,30 +3,34 @@ requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "var"
-version = "1.0.0"
+name = "var-spectral"
+version = "1.1.0"
 description = "VAR – Verified Anomaly Recognition"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
+# Ranges, not pins. Hard `==` pins force pip to reinstall numpy/scipy inside
+# hosted notebooks (Colab, Kaggle), which breaks the preinstalled torch build
+# that was compiled against the numpy already in the image. Keep these wide
+# enough that a notebook's existing scientific stack satisfies them untouched.
 dependencies = [
-    "numpy==2.4.4",
-    "scipy==1.17.1",
-    "matplotlib==3.10.8",
-    "pyyaml==6.0.3",
+    "numpy>=1.24,<3",
+    "scipy>=1.10",
+    "matplotlib>=3.7",
+    "pyyaml>=6.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest==9.0.3",
-    "pytest-cov==6.2.1",
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
 ]
 
 [project.scripts]
-var-simulate = "var.simulate:main"
+var-simulate = "var_spectral.simulate:main"
 
 [tool.setuptools.packages.find]
-include = ["var*"]
+include = ["var_spectral*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

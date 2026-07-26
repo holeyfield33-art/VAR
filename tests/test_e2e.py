@@ -15,9 +15,9 @@ import os
 import numpy as np
 import pytest
 
-from var.hybrid_scorer import HybridAnomalyScorer
-from var.pll_monitor import PLLState
-from var.simulate import generate_clean_stream, generate_tampered_stream, main
+from var_spectral.hybrid_scorer import HybridAnomalyScorer
+from var_spectral.pll_monitor import PLLState
+from var_spectral.simulate import generate_clean_stream, generate_tampered_stream, main
 
 
 # ====================================================================== #

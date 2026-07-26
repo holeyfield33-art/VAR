@@ -12,7 +12,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from var.detector import RuptureState, SpectralRuptureDetector
+from var_spectral.detector import RuptureState, SpectralRuptureDetector
 
 
 # ====================================================================== #

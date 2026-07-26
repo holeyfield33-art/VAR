@@ -13,7 +13,7 @@ import os
 
 import pytest
 
-from var.simulate import DEFAULTS, load_config, main
+from var_spectral.simulate import DEFAULTS, load_config, main
 
 
 # ====================================================================== #
