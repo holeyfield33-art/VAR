@@ -2,9 +2,11 @@
 requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
+# Distributed as `var-spectral` (plain `var` on PyPI is an unrelated project).
+# Importable as both `var` (original) and `var_spectral` (public alias).
 [project]
-name = "var"
-version = "1.0.0"
+name = "var-spectral"
+version = "1.1.0"
 description = "VAR – Verified Anomaly Recognition"
 readme = "README.md"
 license = "MIT"
@@ -26,7 +28,7 @@ dev = [
 var-simulate = "var.simulate:main"
 
 [tool.setuptools.packages.find]
-include = ["var*"]
+include = ["var*", "var_spectral*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
