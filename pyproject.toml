@@ -3,8 +3,8 @@ requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "var"
-version = "1.0.0"
+name = "var-spectral"
+version = "1.1.0"
 description = "VAR – Verified Anomaly Recognition"
 readme = "README.md"
 license = "MIT"
@@ -23,10 +23,13 @@ dev = [
 ]
 
 [project.scripts]
-var-simulate = "var.simulate:main"
+var-simulate = "var_spectral.simulate:main"
 
-[tool.setuptools.packages.find]
-include = ["var*"]
+[tool.setuptools]
+# Keep the source directory for existing source-checkout workflows, but ship
+# only the unambiguous namespace expected by unitarity-labs[spectral].
+packages = ["var_spectral"]
+package-dir = {var_spectral = "var"}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

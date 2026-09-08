@@ -37,7 +37,10 @@ if __package__ in (None, ""):
 
 import numpy as np
 
-from var.hybrid_scorer import HybridAnomalyScorer
+if __package__ in (None, ""):
+    from var.hybrid_scorer import HybridAnomalyScorer
+else:
+    from .hybrid_scorer import HybridAnomalyScorer
 
 log = logging.getLogger(__name__)
 

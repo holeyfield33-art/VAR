@@ -23,6 +23,18 @@
 
 ## Quick start
 
+Installed distributions now use the unambiguous name `var-spectral` (1.1.0),
+with imports such as `from var_spectral.detector import SpectralRuptureDetector`.
+Install this checkout with `pip install .`; run the installed CLI with
+`var-simulate` or `python -m var_spectral.simulate`. The existing `var/` source
+directory and direct-checkout commands below are retained. Wheels intentionally
+do not install a top-level `var` package, avoiding collisions with unrelated
+packages. This is the namespace expected by `unitarity-labs[spectral]`.
+No PyPI publication is implied by this source change.
+
+After installing, `python -m pytest tests/test_distribution.py tests/test_detector.py`
+verifies the installed namespace, CLI entry module, and detector calibration.
+
 ```bash
 pip install -r requirements.txt
 python var/simulate.py                      # both scenarios
